@@ -468,7 +468,7 @@
                 const key = `${year}-${month + 1}`;
                 if (this.cache.has(key)) return this.cache.get(key);
                 try {
-                    const url = `https://www.hebcal.com/hebcal?v=1&cfg=json&maj=on&min=on&nx=on&s=on&geo=il&year=${year}&month=${month + 1}&lg=he`;
+                    const url = `https://www.hebcal.com/hebcal?v=1&cfg=json&maj=on&min=on&nx=on&s=on&i=on&year=${year}&month=${month + 1}&lg=he`;
                     const res = await fetch(url);
                     if (!res.ok) throw new Error();
                     const data = await res.json();
@@ -529,20 +529,35 @@
                     const sat = new Date(dateObj);
                     sat.setDate(dateObj.getDate() + (6 - dayIndex));
                     const satY = sat.getFullYear();
-                    const satM = sat.getMonth() + 1;
+                    const satM = sat.getMonth(); // 0-indexed for getMonthHolidays
                     const satD = sat.getDate();
-                    const satStr = `${satY}-${String(satM).padStart(2, '0')}-${String(satD).padStart(2, '0')}`;
-                    const url = `https://www.hebcal.com/hebcal?v=1&cfg=json&gy=${satY}&gm=${satM}&s=on&geo=il&lg=he`;
+                    const satStr = `${satY}-${String(satM + 1).padStart(2, '0')}-${String(satD).padStart(2, '0')}`;
                     
+                    // 1. ניסיון ראשון דרך נתוני החודש המלאים (הכוללים i=on)
+                    const monthMap = await this.getMonthHolidays(satY, satM);
+                    if (monthMap && monthMap.has(satStr)) {
+                        const entry = monthMap.get(satStr);
+                        if (entry.parashat) {
+                            return TextHelper.formatParasha(entry.parashat);
+                        }
+                        if (entry.holidays && entry.holidays.length > 0) {
+                            const shabbatSpecial = entry.holidays.find(h => h.startsWith('שבת ') && !h.includes('מברכים'));
+                            if (shabbatSpecial) {
+                                return TextHelper.formatParasha(shabbatSpecial.replace('שבת ', ''));
+                            }
+                        }
+                    }
+
+                    // 2. שאילתת גיבוי ממוקדת ליום השבת הספציפי
+                    const url = `https://www.hebcal.com/hebcal?v=1&cfg=json&start=${satStr}&end=${satStr}&s=on&i=on&lg=he`;
                     const res = await fetch(url);
                     const data = await res.json();
-                    if (data && data.items) {
-                        const satItems = data.items.filter(i => i.date === satStr);
-                        const pItem = satItems.find(i => i.category === 'parashat');
-                        const sItem = satItems.find(i => i.hebrew && i.hebrew.startsWith('שבת ') && !i.hebrew.includes('מבָרְכִים'));
+                    if (data && Array.isArray(data.items)) {
+                        const pItem = data.items.find(i => i.category === 'parashat');
+                        const sItem = data.items.find(i => i.hebrew && i.hebrew.startsWith('שבת ') && !i.hebrew.includes('מבָרְכִים'));
                         
-                        if (pItem) return TextHelper.formatParasha(pItem.hebrew.replace(/^פרשת\s+/, ''));
-                        if (sItem) return TextHelper.formatParasha(sItem.hebrew.replace('שבת ', ''));
+                        if (pItem) return TextHelper.formatParasha((pItem.hebrew || pItem.title || '').replace(/^פרשת\s+/, ''));
+                        if (sItem) return TextHelper.formatParasha((sItem.hebrew || sItem.title || '').replace('שבת ', ''));
                     }
                 } catch (err) {
                     console.error("Parasha fetch error:", err);
